@@ -1,0 +1,34 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const source = fs.readFileSync(`${__dirname}/bundle.js`, 'utf8');
+const engine = source.slice(source.indexOf('const STORAGE_KEY'), source.indexOf('// Steam Atmosphere |'));
+const { SeasonalEffects } = vm.runInNewContext(`${engine}; ({SeasonalEffects})`);
+const win = {innerWidth: 800, innerHeight: 600, devicePixelRatio: 1};
+const doc = {hidden: false, documentElement: {clientWidth: 800, clientHeight: 600}};
+const e = new SeasonalEffects(win, doc, {});
+e.root = {}; e.ctx = {setTransform(){}}; e.resize();
+e.particles = [{x: 200, y: 150}, {x: 600, y: 450}];
+e.leaves = [{x: 600, y: 595}];
+win.innerWidth = 1600; win.innerHeight = 1200; e.resize();
+assert.equal(e.particles[1].x, 1200); assert.equal(e.particles[1].y, 900);
+assert.equal(e.leaves[0].y, 1195);
+win.innerWidth = 400; win.innerHeight = 300; e.resize();
+assert.equal(e.particles[1].x, 300); assert.equal(e.particles[1].y, 225);
+doc.hidden = true; win.innerWidth = 1; win.innerHeight = 1; e.resize();
+assert.equal(e.width, 400); assert.equal(e.particles[1].x, 300);
+doc.hidden = false; e.resize(); assert.equal(e.width, 400);
+win.innerWidth = 1600; win.innerHeight = 1200;
+// A resumed frame must update dimensions even with no resize event.
+e.started = e.visible = true; e.lastTick = 100; e.requestFrame = () => {};
+e.draw(110); assert.equal(e.width, 1600); assert.equal(e.particles[1].x, 1200);
+win.devicePixelRatio = 1.5; e.resize(); assert.equal(e.root.width, 2400);
+assert.equal(e.particles[1].x, 1200);
+// Verify a replaced canvas is allocated at the unchanged viewport size.
+e.root = null; e.css = null;
+doc.body = {appendChild(){}}; doc.head = {appendChild(){}};
+doc.querySelectorAll = () => [];
+doc.createElement = type => ({setAttribute(){}, getContext: () => ({setTransform(){}})});
+e.refresh = () => {}; e.attach();
+assert.equal(e.root.width, 2400); assert.equal(e.root.height, 1800);
+console.log('PASS: grow, shrink, minimize, restore without resize, DPR, replacement canvas');
