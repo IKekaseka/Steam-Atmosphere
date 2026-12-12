@@ -11,7 +11,7 @@ Customizable snowfall for the Steam desktop client. Steam Atmosphere is an unoff
 ## Install on Windows
 
 1. Download the single `.star` file from [GitHub Releases](https://github.com/IKekaseka/Steam-Atmosphere/releases).
-2. Exit Steam. Copy the file into `<Steam>\millennium\plugins\`. If you already have Steam Seasons installed, replace its `dev.chatgpt.steamseasons.star` file. Keep only one copy of the plugin in this folder.
+2. Exit Steam. Copy the file into `<Steam>\millennium\plugins\`. If you already have Steam Seasons installed, move its old `dev.chatgpt.steamseasons.star` file out of the plugins folder before copying the new file in. Keep only one copy of the plugin in this folder.
 3. Restart Steam. Open **Steam → Millennium → Plugins**, enable **Steam Atmosphere** if needed, and open its settings.
 
 Requires a Millennium build that supports Starlight plugins. The package is unsigned. The internal plugin ID stays the same as Steam Seasons to preserve existing settings.
