@@ -44,7 +44,7 @@ const PRESETS = {
 };
 const DEFAULTS = {
     mode: 'winter', preset: 'atmosphere', ...PRESETS.atmosphere,
-    depth: false, accumulation: true, scope: 'library-window',
+    depth: true, accumulation: true, scope: 'library-window',
     goldenGusts: false, summerNight: false,
 };
 const CSS = `

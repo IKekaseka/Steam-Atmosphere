@@ -6,7 +6,7 @@ Customizable snowfall for the Steam desktop client. Steam Atmosphere is an unoff
 
 - Snowfall presets named **Minimal**, **Atmosphere**, and **Festive**.
 - Choose **Library Content**, **Library Only**, or **Across Steam**.
-- Tune particle count, speed, wind, and opacity. Snow accumulation and depth are optional.
+- Tune particle count, speed, wind, and opacity. Snow accumulation and depth are optional. Depth is on by default and can be turned off under **Advanced**.
 
 ## Install
 
