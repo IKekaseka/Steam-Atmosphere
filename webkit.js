@@ -1,5 +1,5 @@
 const config = window.MILLENNIUM_API?.pluginConfig;
-if (window.top !== window || !WEB_HOSTS.has(window.location.hostname) || !config)
+if (LINUX_X11_BUILD || window.top !== window || !WEB_HOSTS.has(window.location.hostname) || !config)
     return;
 
 const pluginId = 'dev.chatgpt.steamseasons';
@@ -36,10 +36,27 @@ try {
 }
 catch (_) { }
 
+const platform = clientPlatform(window);
 const effects = new SeasonalEffects(window, document, initialSettings);
 effects.winterFrame = winterFrame;
-const browserView = window.SteamClient?.BrowserView;
+const browserView = platform === 'windows' ? window.SteamClient?.BrowserView : null;
 const desktopSnowKey = STORAGE_KEY + '-desktop-snow';
+if (platform === 'linux') {
+    const bankBridge = window.SteamClient?.BrowserView;
+    if (typeof bankBridge?.PostMessageToParent === 'function') {
+        const send = value => {
+            try { bankBridge.PostMessageToParent(WEB_SNOW_BANK_MESSAGE, value); }
+            catch (_) {}
+        };
+        effects.sendToFooter = p => {
+            if (!effects.settings.accumulation || p.x < 0 || p.x > effects.width) return;
+            send(JSON.stringify([p.x / effects.width, p.z, p.size, p.vy, p.vx,
+                (p.phase + effects.elapsed * p.freq * .43) % (2 * Math.PI),
+                p.freq, p.wobble, p.spin, p.angle, p.alpha, p.type]));
+        };
+
+    }
+}
 let nativeSubscription;
 let startTimer;
 let retryTimer;

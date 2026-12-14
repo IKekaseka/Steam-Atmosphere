@@ -6,6 +6,7 @@ const viewport = {
     clearTimeout: self.clearTimeout.bind(self),
 };
 const effects = new SeasonalEffects(viewport, {hidden:false}, DEFAULTS);
+effects.reportLanding = landing => self.postMessage({landing});
 effects.refresh = () => {
     if (effects.visible && !effects.particles.length)
         effects.seedParticles();
@@ -25,6 +26,7 @@ self.onmessage = ({data}) => {
     viewport.innerWidth = data.width;
     viewport.innerHeight = data.height;
     viewport.devicePixelRatio = data.dpr;
+    effects.sharedBank = data.sharedBank;
     effects.areaBounds = data.bounds;
     const season = data.settings.mode === 'winter' ? 'winter' : null;
     if (data.reset || season !== effects.activeSeason) {

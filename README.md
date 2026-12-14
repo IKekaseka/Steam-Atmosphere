@@ -8,13 +8,17 @@ Customizable snowfall for the Steam desktop client. Steam Atmosphere is an unoff
 - Choose **Library Content**, **Library Only**, or **Across Steam**.
 - Tune particle count, speed, wind, and opacity. Snow accumulation and depth are optional.
 
-## Install on Windows
+## Install
 
 1. Download the single `.star` file from [GitHub Releases](https://github.com/IKekaseka/Steam-Atmosphere/releases).
-2. Exit Steam. Copy the file into `<Steam>\millennium\plugins\`. If you already have Steam Seasons installed, move its old `dev.chatgpt.steamseasons.star` file out of the plugins folder before copying the new file in. Keep only one copy of the plugin in this folder.
+2. Exit Steam. Copy the file into Millennium's plugins directory. On Windows it is `<Steam>\millennium\plugins\`. On Linux it is usually `~/.local/share/millennium/plugins/`. If you already have Steam Seasons installed, move its old `dev.chatgpt.steamseasons.star` file out of the plugins folder before copying the new file in. Keep only one copy of the plugin in this folder.
 3. Restart Steam. Open **Steam → Millennium → Plugins**, enable **Steam Atmosphere** if needed, and open its settings.
 
 Requires a Millennium build that supports Starlight plugins. The package is unsigned. The internal plugin ID stays the same as Steam Seasons to preserve existing settings.
+
+## Linux testing
+
+Tested on CachyOS with Xfce on X11 and Glass Dusk. Falling snow may briefly disappear while a Steam web page loads. The snowbank stays visible across tabs.
 
 ## Roadmap
 

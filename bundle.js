@@ -14,9 +14,21 @@ const STYLE_ID = 'steam-seasons-style-v2';
 const DESKTOP_BROWSER_SELECTOR = '._1bGewp3tfzqAF6fVTFFUOz';
 const DESKTOP_WEB_SURFACE = `${DESKTOP_BROWSER_SELECTOR} ._29p1jfvZ-VdlXK24_7UGsK.Browser`;
 const WEB_SNOW_MESSAGE = 'dev.chatgpt.steamseasons.desktop-snow';
+const WEB_SNOW_BANK_MESSAGE = 'dev.chatgpt.steamseasons.snow-bank';
+const LINUX_X11_BUILD = false;
+function clientPlatform(win) {
+    const nav = win.navigator;
+    for (const value of [nav?.userAgentData?.platform, nav?.platform, nav?.userAgent]) {
+        if (/\b(?:Linux|SteamOS)\b/i.test(value || '')) return 'linux';
+        if (/\b(?:Windows|Win32|Win64)\b/i.test(value || '')) return 'windows';
+    }
+    return 'unknown';
+}
 const SNOW_DENSITY = 3;
-const MENU_SNOW_DENSITY_MULTIPLIER = 1.5;
-const SNOW_REFERENCE_AREA = 1600 * 900;
+const MENU_SNOW_DENSITY_MULTIPLIER = 26;
+// Preserve the original compact Library density at larger window sizes.
+const SNOW_REFERENCE_AREA = 1100 * 682;
+const MENU_REFERENCE_AREA = 1600 * 900;
 const SNOW_MAX_AREA_SCALE = 2.5;
 const SNOW_FRAME_INTERVAL = 1000 / 60;
 const SNOW_FLAKE = 4;
@@ -32,7 +44,7 @@ const PRESETS = {
 };
 const DEFAULTS = {
     mode: 'winter', preset: 'atmosphere', ...PRESETS.atmosphere,
-    depth: true, accumulation: true, scope: 'library-window',
+    depth: false, accumulation: true, scope: 'library-window',
     goldenGusts: false, summerNight: false,
 };
 const CSS = `
@@ -253,7 +265,7 @@ class SeasonalEffects {
         this.settings = normalizeSettings({ ...last, ...patch });
         const reset = last.mode !== this.settings.mode || last.scope !== this.settings.scope ||
             last.summerNight !== this.settings.summerNight;
-        if (this.started && !reset && this.activeSeason === 'winter' && this.particles.length &&
+        if (this.started && !reset && !this.areaBounds?.menu && this.activeSeason === 'winter' && this.particles.length &&
             (last.preset !== this.settings.preset ||
                 this.hasLayeredSnow(last) !== this.hasLayeredSnow(this.settings))) {
             const previous = this.particles;
@@ -414,7 +426,9 @@ class SeasonalEffects {
             this.renderWorker = worker;
             this.renderWorkerUrl = url;
             worker.onmessage = event => {
-                if (event.data === 'ready') {
+                if (event.data?.landing) {
+                    this.webSnowBank?.land(...event.data.landing);
+                } else if (event.data === 'ready') {
                     canvas.dataset.snowRenderer = 'worker';
                     this.win.URL.revokeObjectURL(url);
                     this.renderWorkerUrl = null;
@@ -456,7 +470,7 @@ class SeasonalEffects {
         const height = bounds?.height ?? view.innerHeight;
         const state = {
             visible: eligible && width > 1 && height > 1,
-            width, height, dpr: view.devicePixelRatio, bounds, settings: this.settings,
+            sharedBank: !!this.sharedBank, width, height, dpr: view.devicePixelRatio, bounds, settings: this.settings,
         };
         const key = JSON.stringify(state);
         if (key !== this.renderWorkerState || reset) {
@@ -528,7 +542,8 @@ class SeasonalEffects {
         const target = this.settings.mode === 'off' ? null : 'winter';
         const { scope } = this.settings;
         const contentOnly = scope === 'library-content';
-        const available = !this.doc.hidden && !this.reduced && Boolean(target);
+        const nativeSnow = LINUX_X11_BUILD && scope === 'everywhere';
+        const available = !nativeSnow && !this.doc.hidden && !this.reduced && Boolean(target);
         const webPage = WEB_HOSTS.has(this.win.location?.hostname);
         const inLibrary = available && !webPage && isLibraryWindow(this.win, this.doc, this.master);
         const menuPopup = !webPage && (this.win.name?.startsWith('menu_') ||
@@ -542,10 +557,21 @@ class SeasonalEffects {
             const menu = this.doc.querySelector('.PP7LM0Ow1K5qkR8WElLpt.visible, .contextMenu.visible, [role="menu"]');
             if (menu) {
                 const contents = menu.querySelector('._2EstNjFIIZm_WUSKm5Wt7n, .contextMenuContents, .MenuPopup');
-                const surface = surfaceBounds(this.win, [menu, contents, this.doc.body, this.doc.documentElement], width, height, true);
-                // Native menus can be shown before the theme applies their corner radii.
-                if (surface?.clip)
+                const surface = surfaceBounds(this.win, [contents, menu], width, height);
+                // Clip to the painted menu surface, including when its corners are square.
+                if (surface)
                     bounds = {...surface, menu: true};
+            }
+        }
+        const menuClock = !!bounds?.menu;
+        if (menuClock !== !!this.useMenuClock) {
+            this.cancelFrame();
+            this.useMenuClock = menuClock;
+            this.lastTick = this.nextSnowFrame = 0;
+            // Steam may reuse a full-window popup for a much smaller menu.
+            if (menuClock) {
+                this.particles.length = 0;
+                this.spawnBucket = 0;
             }
         }
         this.setAreaBounds(bounds);
@@ -554,6 +580,8 @@ class SeasonalEffects {
         if (desktopAcrossSteam || this.webLayer)
             this.observeBrowserWrapper();
         const browserShell = desktopAcrossSteam && isBrowserShell(this.win, this.doc, this.master);
+        this.sharedBank = !!this.webSnowBank?.fx.ctx && scope === 'everywhere' && !!target && this.settings.accumulation;
+        this.webSnowBank?.update(this.sharedBank && available, browserShell);
         // Occluding Steam with a native menu must not reorder the web view.
         const desktopCoversWeb = this.webLayer?.update(Boolean(target) && scope === 'everywhere' &&
             !this.reduced && isBrowserShell(this.win, this.doc, this.master));
@@ -636,6 +664,21 @@ class SeasonalEffects {
         }
     }
     seedParticles() {
+        if (this.areaBounds?.menu && this.activeSeason === 'winter') {
+            this.spawnBucket = 0;
+            const count = this.winterParticleCount();
+            const columns = Math.max(1, Math.round(Math.sqrt(count * this.width / this.height)));
+            const rows = Math.ceil(count / columns);
+            for (let i = 0; i < count; i++) {
+                const particle = this.makeParticle(false);
+                particle.x = (i % columns + rnd(.15, .85)) * this.width / columns;
+                particle.y = (Math.floor(i / columns) + rnd(.1, .9)) * this.height / rows;
+                particle.menuColumn = i % columns;
+                particle.menuColumns = columns;
+                this.particles.push(particle);
+            }
+            return;
+        }
         const count = this.activeSeason === 'winter'
             ? this.winterParticleCount()
             : Math.ceil(this.settings.count * .65);
@@ -643,13 +686,14 @@ class SeasonalEffects {
             this.particles.push(this.makeParticle(true));
     }
     winterParticleCount() {
-        const areaScale = this.width * this.height / SNOW_REFERENCE_AREA;
+        const area = this.width * this.height;
         const densityScale = this.areaBounds?.menu
-            ? Math.min(areaScale * MENU_SNOW_DENSITY_MULTIPLIER, SNOW_MAX_AREA_SCALE)
-            : clamp(areaScale, 1, SNOW_MAX_AREA_SCALE);
+            ? Math.min(area / MENU_REFERENCE_AREA * MENU_SNOW_DENSITY_MULTIPLIER, SNOW_MAX_AREA_SCALE)
+            : Math.min(area, 2560 * 1440) / SNOW_REFERENCE_AREA;
         return Math.max(1, Math.round(this.settings.count * SNOW_DENSITY * densityScale));
     }
     adjustWinterCoverage() {
+        if (this.areaBounds?.menu) return;
         const count = this.winterParticleCount();
         if (this.particles.length > count) {
             const previous = this.particles;
@@ -679,7 +723,10 @@ class SeasonalEffects {
     cancelFrame() {
         if (this.raf === null)
             return;
-        if (this.usedTimeout)
+        if (this.menuTimerHost) {
+            this.menuTimerHost.clearTimeout(this.raf);
+            this.menuTimerHost = null;
+        } else if (this.usedTimeout)
             this.win.clearTimeout(this.raf);
         else
             this.win.cancelAnimationFrame?.(this.raf);
@@ -688,6 +735,19 @@ class SeasonalEffects {
     requestFrame() {
         if (!this.started || !this.visible || this.raf !== null)
             return;
+        if (this.useMenuClock) {
+            // A native menu can stop receiving animation frames while hovered.
+            // Schedule only visible menus from the persistent client window.
+            const host = this.master;
+            this.menuTimerHost = host;
+            this.raf = host.setTimeout(() => {
+                this.raf = null;
+                this.menuTimerHost = null;
+                if (this.win.closed || !this.started || !this.visible) return;
+                this.draw(host.performance.now());
+            }, 17);
+            return;
+        }
         if (typeof this.win.requestAnimationFrame === 'function') {
             this.usedTimeout = false;
             this.raf = this.win.requestAnimationFrame((t) => { this.raf = null; this.draw(t); });
@@ -726,7 +786,8 @@ class SeasonalEffects {
                 season === 'summer' ? FIREFLY_COLORS[Math.floor(rnd(0, FIREFLY_COLORS.length))] : '#edf6ff';
         return {
             x: season === 'winter' && warmup ? rnd(0, this.width) : rnd(-20, this.width + 20),
-            y: season === 'summer' ? (warmup ? rnd(0, this.height) : rnd(this.height + 4, this.height + 36)) :
+            y: season === 'winter' && this.areaBounds?.menu ? 0 :
+                season === 'summer' ? (warmup ? rnd(0, this.height) : rnd(this.height + 4, this.height + 36)) :
                 warmup ? (season === 'winter' ? rnd(0, this.height) : rnd(-12, this.height + 15)) : rnd(-40, -5),
             z, size, vy: season === 'summer' ? -speed : speed, vx: 0,
             phase: rnd(0, Math.PI * 2), freq: rnd(.7, 2.1),
@@ -807,19 +868,20 @@ class SeasonalEffects {
             return;
         }
         ctx.clearRect(0, 0, this.width, this.height);
-        const clip = this.areaBounds?.clip;
-        if (clip) {
+        const clip = this.areaBounds?.clip ?? (this.areaBounds?.menu ? 0 : null);
+        if (clip !== null) {
             // Clip the particles in the canvas so Steam can composite a plain transparent layer.
             ctx.save();
             ctx.beginPath();
-            ctx.roundRect(0, 0, this.width, this.height, clip);
+            const inset = this.areaBounds?.menu ? Math.min(2, this.width / 4, this.height / 4) : 0;
+            ctx.roundRect(inset, inset, this.width - 2 * inset, this.height - 2 * inset, clip);
             ctx.clip();
         }
         const s = this.settings;
         const banner = this.banner?.isConnected ? this.banner.getBoundingClientRect() : null;
         if (season === 'summer' && s.summerNight && banner) {
             this.paintNight(ctx, banner);
-            if (clip)
+            if (clip !== null)
                 ctx.restore();
             this.requestFrame();
             return;
@@ -889,11 +951,29 @@ class SeasonalEffects {
                 p.y += p.vy * fallSpeed * (1 + sway * .13) * dt;
                 p.angle += (p.spin * .28 + sway * .23) * dt;
                 if (p.y >= this.height - 1) {
-                    this.snowBank(p.x, p.size);
+                    if (this.areaBounds?.menu) {
+                        const next = this.makeParticle(false);
+                        if (p.menuColumns) {
+                            next.menuColumn = p.menuColumn;
+                            next.menuColumns = p.menuColumns;
+                            next.x = (next.menuColumn + rnd(.1, .9)) * this.width / next.menuColumns;
+                        }
+                        this.particles[i] = next;
+                        continue;
+                    }
+                    if (this.sendToFooter)
+                        this.sendToFooter(p);
+                    else if (this.sharedBank) {
+                        const landing = [p.x / this.width, p.size];
+                        if (this.webSnowBank) this.webSnowBank.land(...landing);
+                        else this.reportLanding?.(landing);
+                    } else this.snowBank(p.x, p.size);
                     this.particles.splice(i, 1);
                     continue;
                 }
-                if (p.x > this.width + 90)
+                if (this.areaBounds?.menu) {
+                    p.x = (p.x + this.width) % this.width;
+                } else if (p.x > this.width + 90)
                     p.x = -45;
                 else if (p.x < -90)
                     p.x = this.width + 40;
@@ -955,7 +1035,7 @@ class SeasonalEffects {
             } else if (season === 'autumn' || season === 'spring')
                 this.paintSettled(ctx);
         }
-        if (clip)
+        if (clip !== null)
             ctx.restore();
         this.requestFrame();
     }
@@ -1120,8 +1200,8 @@ class SeasonalEffects {
         }
         ctx.globalAlpha = 1;
     }
-    paintBank(ctx) {
-        const heights = this.bank;
+    paintBank(ctx, heights = this.bank, w = this.width, h = this.height) {
+        if (this.sendToFooter || this.sharedBank) return;
         // Translucent shallow drifts, drawn in the bottom 0-27 px only.
         let max = 0;
         for (const h of heights)
@@ -1129,7 +1209,10 @@ class SeasonalEffects {
                 max = h;
         if (max < .4)
             return;
-        const w = this.width, h = this.height;
+        const webPage = WEB_HOSTS.has(this.win.location?.hostname);
+        // The viewport can include the browser's scrollbar gutter.
+        const right = webPage ? Math.min(w, this.doc.documentElement.clientWidth || w) : w;
+        const taperWidth = Math.min(28, right);
         const depth = Math.ceil(max / 4) * 4 + 8;
         if (this.bankGradient?.ctx !== ctx || this.bankGradient.height !== h ||
             this.bankGradient.depth !== depth || this.bankGradient.width !== w) {
@@ -1142,11 +1225,15 @@ class SeasonalEffects {
         ctx.beginPath();
         ctx.moveTo(0, h);
         for (let i = 0; i < heights.length; i++) {
+            const x = (i / (heights.length - 1)) * w;
+            if (x >= right && webPage)
+                break;
             const prev = heights[Math.max(0, i - 1)], next = heights[Math.min(heights.length - 1, i + 1)];
             const smoothed = (prev + heights[i] * 2 + next) * .25;
-            ctx.lineTo((i / (heights.length - 1)) * w, h - smoothed * SNOW_BANK_RELIEF[i]);
+            const taper = webPage ? Math.min(1, (right - x) / taperWidth) : 1;
+            ctx.lineTo(x, h - smoothed * SNOW_BANK_RELIEF[i] * taper);
         }
-        ctx.lineTo(w, h);
+        ctx.lineTo(right, h);
         ctx.closePath();
         ctx.fill();
     }
@@ -1371,6 +1458,82 @@ class DesktopSnowLayer {
   }
 }
 
+class WebSnowBank {
+  constructor(engine,browser){
+    this.engine=engine;
+    this.browser=browser;
+    this.canvas=engine.doc.createElement('canvas');
+    this.canvas.setAttribute('aria-hidden','true');
+    this.canvas.style.cssText='position:fixed;left:0;bottom:0;width:100%;height:28px;z-index:2147480000;pointer-events:none;display:none';
+    const fx=this.fx=new SeasonalEffects(engine.win,engine.doc,engine.settings);
+    fx.root=this.canvas;
+    fx.ctx=this.canvas.getContext('2d');
+    fx.activeSeason='winter';
+    fx.started=true;
+    // Only particles crossing the browser boundary enter this strip.
+    fx.winterParticleCount=()=>0;
+    fx.adjustWinterCoverage=()=>{};
+    fx.refresh=()=>{};
+    this.enabled=false;
+    engine.doc.documentElement.appendChild(this.canvas);
+    browser.on('message',this.onMessage);
+  }
+  land(u,size){
+    if(this.enabled && Number.isFinite(u) && Number.isFinite(size))
+      this.fx.snowBank(u*this.fx.width,size);
+  }
+  update(enabled,browserShell){
+    this.browserShell=browserShell;
+    const fx=this.fx;
+    this.enabled=enabled && Boolean(fx.ctx);
+    if(!this.enabled){ this.hide(); return; }
+    fx.settings=this.engine.settings;
+    const {win,doc}=this.engine;
+    const rect=doc.querySelector(DESKTOP_WEB_SURFACE)?.getBoundingClientRect();
+    const gap=rect?.height>0 ? win.innerHeight-rect.bottom : 0;
+    const height=gap>0 && gap<win.innerHeight/2 ? gap : 40;
+    this.left=rect?.left || 0;
+    this.span=rect?.width || win.innerWidth;
+    this.canvas.style.height=height+'px';
+    fx.areaBounds={width:win.innerWidth,height};
+    if(!this.canvas.isConnected) doc.documentElement.appendChild(this.canvas);
+    this.canvas.style.display='block';
+    fx.visible=true;
+    fx.requestFrame();
+  }
+  onMessage=(name,value,url)=>{
+    if(!this.browserShell || name!==WEB_SNOW_BANK_MESSAGE || !this.enabled || typeof value!=='string' || value.length>1200) return;
+    try{
+      if(!WEB_HOSTS.has(new URL(url).hostname)) return;
+      const fx=this.fx;
+      if(value!=='active'){
+        const data=JSON.parse(value);
+        if(!Array.isArray(data) || data.length!==12 ||
+           !data.every(n=>Number.isFinite(n) && Math.abs(n)<1000000) || fx.particles.length>=1200) return;
+        const [u,z,size,vy,vx,phase,freq,wobble,spin,angle,alpha,type]=data;
+        if(u<0 || u>1 || z<0 || z>1 || size<=0 || size>16 || vy<=0 || vy>100) return;
+        fx.particles.push({x:this.left+u*this.span,y:0,z,size,vy,vx,
+          phase:phase-fx.elapsed*freq*.43,freq,wobble,spin,angle,alpha,type});
+      }
+    }catch(_){}
+  };
+  hide(){
+    const fx=this.fx;
+
+    fx.visible=false;
+    fx.cancelFrame();
+    fx.particles.length=0;
+    if(!this.engine.sharedBank) fx.bank.fill(0);
+    fx.lastTick=fx.nextSnowFrame=0;
+    this.canvas.style.display='none';
+  }
+  stop(){
+    this.hide();
+    this.canvas.remove();
+    try{this.browser.off('message',this.onMessage);}catch(_){}
+  }
+}
+
 class WindowEffectsManager {
   constructor(master){
     this.master=master;this.engines=new Map();this.scanTimer=null;
@@ -1413,6 +1576,8 @@ class WindowEffectsManager {
     const config=this.master.MILLENNIUM_API?.pluginConfig;
     if (!config) return;
     const settings=this.getSettings();
+    if(LINUX_X11_BUILD)
+      settings.reducedMotion=Boolean(this.master.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
     this.pendingSettingsWrite=this.pendingSettingsWrite
       .then(()=>config.set(pluginName,SYNC_KEY,settings))
       .catch(error=>console.warn('Steam Atmosphere could not sync WebKit settings',error));
@@ -1464,15 +1629,30 @@ class WindowEffectsManager {
     }catch(_){}
   }
   removeEngine(engine){
-    try { engine.webLayer?.stop(); }
+    try {
+      engine.webLayer?.stop();
+      engine.webSnowBank?.stop();
+    }
     finally { engine.stop(); }
   }
   syncDesktopLayer(win, engine){
     const browser=(win.MainWindowBrowserManager || this.master.MainWindowBrowserManager)?.m_browser;
-    if(!browser || typeof browser.SetWindowStackingOrder!=='function' ||
-        typeof browser.PostMessage!=='function' || typeof browser.on!=='function' ||
+    if(!browser || typeof browser.PostMessage!=='function' || typeof browser.on!=='function' ||
         typeof browser.off!=='function' || !isDesktopShell(win,engine.doc,this.master))
       return;
+    const platform=clientPlatform(win);
+    if(platform==='linux' && !LINUX_X11_BUILD){
+      if(engine.webSnowBank?.browser!==browser){
+        const bank=engine.webSnowBank?.fx.bank;
+        engine.webSnowBank?.stop();
+        engine.webSnowBank=new WebSnowBank(engine,browser);
+        if(bank) engine.webSnowBank.fx.bank=bank;
+        engine.refresh();
+      }
+      return;
+    }
+    // Changing Steam's browser stacking can black out web views on Linux.
+    if(platform!=='windows' || typeof browser.SetWindowStackingOrder!=='function') return;
     if(engine.webLayer?.browser===browser)
       return;
     engine.webLayer?.stop();
