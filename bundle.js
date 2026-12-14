@@ -26,9 +26,8 @@ function clientPlatform(win) {
 }
 const SNOW_DENSITY = 3;
 const MENU_SNOW_DENSITY_MULTIPLIER = 26;
-// Preserve the original compact Library density at larger window sizes.
-const SNOW_REFERENCE_AREA = 1100 * 682;
-const MENU_REFERENCE_AREA = 1600 * 900;
+const SNOW_REFERENCE_AREA = 1600 * 900;
+const WEB_SNOW_REFERENCE_AREA = 1100 * 682;
 const SNOW_MAX_AREA_SCALE = 2.5;
 const SNOW_FRAME_INTERVAL = 1000 / 60;
 const SNOW_FLAKE = 4;
@@ -687,9 +686,12 @@ class SeasonalEffects {
     }
     winterParticleCount() {
         const area = this.width * this.height;
-        const densityScale = this.areaBounds?.menu
-            ? Math.min(area / MENU_REFERENCE_AREA * MENU_SNOW_DENSITY_MULTIPLIER, SNOW_MAX_AREA_SCALE)
-            : Math.min(area, 2560 * 1440) / SNOW_REFERENCE_AREA;
+        const areaScale = area / SNOW_REFERENCE_AREA;
+        let densityScale = clamp(areaScale, 1, SNOW_MAX_AREA_SCALE);
+        if (this.areaBounds?.menu)
+            densityScale = Math.min(areaScale * MENU_SNOW_DENSITY_MULTIPLIER, SNOW_MAX_AREA_SCALE);
+        else if (WEB_HOSTS.has(this.win.location?.hostname))
+            densityScale = Math.min(area, 2560 * 1440) / WEB_SNOW_REFERENCE_AREA;
         return Math.max(1, Math.round(this.settings.count * SNOW_DENSITY * densityScale));
     }
     adjustWinterCoverage() {
