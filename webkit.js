@@ -60,14 +60,12 @@ if (platform === 'linux') {
 let nativeSubscription;
 let startTimer;
 let retryTimer;
-let desktopAnswered = false;
 function onDesktopLayer(name, state) {
     if (name !== WEB_SNOW_MESSAGE || (state !== 'desktop' && state !== 'page'))
         return;
-    desktopAnswered = true;
     window.clearTimeout(startTimer);
     window.clearTimeout(retryTimer);
-    if (state === 'desktop') {
+    if (state === 'desktop' || isFullscreen()) {
         try { window.sessionStorage.setItem(desktopSnowKey, 'true'); } catch (_) {}
         effects.stop();
     }
@@ -76,6 +74,22 @@ function onDesktopLayer(name, state) {
         effects.start();
     }
 }
+const isFullscreen = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+function syncFullscreen() {
+    const fs = isFullscreen();
+    if (fs) {
+        window.clearTimeout(startTimer);
+        window.clearTimeout(retryTimer);
+        effects.stop();
+        try { browserView?.PostMessageToParent?.(WEB_SNOW_MESSAGE, 'fullscreen'); } catch (_) {}
+    }
+    else {
+        try { browserView?.PostMessageToParent?.(WEB_SNOW_MESSAGE, 'fullscreen-exit'); } catch (_) {}
+        if (!nativeSubscription) effects.start();
+    }
+}
+document.addEventListener('fullscreenchange', syncFullscreen);
+document.addEventListener('webkitfullscreenchange', syncFullscreen);
 function requestDesktopLayer() {
     try { browserView.PostMessageToParent(WEB_SNOW_MESSAGE, 'request'); }
     catch (_) { /* A standalone window may have no browser view parent. */ }
@@ -85,12 +99,14 @@ let lastSettings = JSON.stringify(initialSettings);
 let lastSyncTime = 0;
 let lastCacheWrite = cached?.time || 0;
 async function syncSettings() {
+    // The native view can lose a state update during minimization or restoration.
+    // Reconfirm ownership while visible so a fallback canvas cannot linger.
+    if (nativeSubscription && !document.hidden && !isFullscreen())
+        requestDesktopLayer();
     if (pending || (document.hidden && lastSyncTime))
         return;
     pending = true;
     try {
-        if (nativeSubscription && !desktopAnswered)
-            requestDesktopLayer();
         const settings = await config.get(pluginId, SYNC_KEY);
         const next = settings?.scope === 'everywhere'
             ? normalizeSettings(settings) : { mode: 'off' };

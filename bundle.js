@@ -1286,6 +1286,7 @@ class DesktopSnowLayer {
     this.engine=engine;
     this.browser=browser;
     this.enabled=false;
+    this.fullscreen=false;
     this.surface=null;
     this.orderFrame=null;
     this.orderTimer=null;
@@ -1334,7 +1335,7 @@ class DesktopSnowLayer {
     },100);
   };
   restoreOrder(){
-    if(!this.enabled || this.engine.doc.hidden)
+    if(!this.enabled || this.fullscreen || this.engine.doc.hidden)
       return;
     this.updateBackdropCutout();
     try { this.browser.SetWindowStackingOrder(2); }
@@ -1390,11 +1391,35 @@ class DesktopSnowLayer {
     this.orderTimer=null;
   }
   onNavigation=()=>{
+    this.fullscreen=false;
     this.scheduleOrder();
     this.sendState();
   };
   onMessage=(name, value)=>{
-    if(name===WEB_SNOW_MESSAGE && value==='request')
+    if(name!==WEB_SNOW_MESSAGE) return;
+    if(value==='fullscreen'){
+      this.fullscreen=true;
+      if(this.enabled){
+        this.cancelOrder();
+        try { this.browser.SetWindowStackingOrder(1); }
+        catch (_) {}
+        this.clearPaintCutout();
+      }
+      return;
+    }
+    if(value==='fullscreen-exit'){
+      this.fullscreen=false;
+      if(this.enabled){
+        this.style.textContent=this.browserStyles;
+        if(!this.style.isConnected) this.engine.doc.head.appendChild(this.style);
+        this.paintObserver?.observe(this.engine.doc.head,{childList:true});
+        this.paintObserver?.observe(this.engine.doc.body,{childList:true,attributes:true,attributeFilter:['class']});
+        this.scheduleOrder();
+        this.sendState();
+      }
+      return;
+    }
+    if(value==='request')
       this.sendState();
   };
   sendState(){
