@@ -1203,7 +1203,7 @@ class SeasonalEffects {
         ctx.globalAlpha = 1;
     }
     paintBank(ctx, heights = this.bank, w = this.width, h = this.height) {
-        if (this.sendToFooter || this.sharedBank) return;
+        if (this.sendToFooter || this.sharedBank || this.suppressSnowBank) return;
         // Translucent shallow drifts, drawn in the bottom 0-27 px only.
         let max = 0;
         for (const h of heights)

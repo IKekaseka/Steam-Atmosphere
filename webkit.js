@@ -161,6 +161,9 @@ if (typeof browserView?.RegisterForMessageFromParent === 'function' &&
         let desktopWasDrawing = false;
         try { desktopWasDrawing = window.sessionStorage.getItem(desktopSnowKey) === 'true'; } catch (_) {}
         nativeSubscription = browserView.RegisterForMessageFromParent(onDesktopLayer);
+        // The embedded Windows page may animate as a fallback. Only the Steam
+        // window paints accumulation, even if a layer notification is lost.
+        effects.suppressSnowBank = true;
         // A tab already covered by the desktop can wait longer for confirmation without a gap.
         startTimer = window.setTimeout(() => effects.start(), desktopWasDrawing ? 1900 : 150);
         retryTimer = window.setTimeout(requestDesktopLayer, 400);
