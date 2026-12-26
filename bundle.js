@@ -11,8 +11,8 @@ const WEB_HOSTS = new Set(['store.steampowered.com', 'steamcommunity.com', 'help
 const OWNER_ATTR = 'data-steam-seasons';
 const ROOT_ID = 'steam-seasons-particles-v2';
 const STYLE_ID = 'steam-seasons-style-v2';
-const DESKTOP_BROWSER_SELECTOR = '._1bGewp3tfzqAF6fVTFFUOz';
-const DESKTOP_WEB_SURFACE = `${DESKTOP_BROWSER_SELECTOR} ._29p1jfvZ-VdlXK24_7UGsK.Browser`;
+const DESKTOP_BROWSER_SELECTOR = '._1bGewp3tfzqAF6fVTFFUOz, .AG1LMhd36Ls-';
+const DESKTOP_WEB_SURFACE = '._1bGewp3tfzqAF6fVTFFUOz ._29p1jfvZ-VdlXK24_7UGsK.Browser, .AG1LMhd36Ls- .oQXl-179fS8-';
 const WEB_SNOW_MESSAGE = 'dev.chatgpt.steamseasons.desktop-snow';
 const WEB_SNOW_BANK_MESSAGE = 'dev.chatgpt.steamseasons.snow-bank';
 const LINUX_X11_BUILD = false;
@@ -105,16 +105,20 @@ function readSettings(win = window) {
     // New settings start with Winter + Atmosphere.
     return { ...DEFAULTS };
 }
+function mainWindowDocument(win, master) {
+    const main = (win.SteamUIStore || master.SteamUIStore)?.WindowStore?.MainWindowInstance;
+    return main?.m_popup?.document || main?.BrowserWindow?.document || main?.m_BrowserWindow?.document || null;
+}
 function isDesktopShell(win, doc, master) {
     if (win.location?.hostname !== 'steamloopback.host')
         return false;
-    const mainDocument = (win.SteamUIStore || master.SteamUIStore)?.WindowStore?.MainWindowInstance?.m_popup?.document;
-    return mainDocument ? mainDocument === doc : Boolean(doc.querySelector('.ContentFrame, .RGNMWtyj73_-WdhflrmuY'));
+    const mainDocument = mainWindowDocument(win, master);
+    return mainDocument ? mainDocument === doc : Boolean(doc.querySelector('.ContentFrame, .RGNMWtyj73_-WdhflrmuY, .q3O-Z2poN58-, .AG1LMhd36Ls-'));
 }
 
 function desktopLibraryVisible(doc) {
     // Steam Enhanced can override display:none to show only the retained game list.
-    const library = doc.querySelector('.RGNMWtyj73_-WdhflrmuY._3WJCt_OkjPA6npxOtguSt5');
+    const library = doc.querySelector('.RGNMWtyj73_-WdhflrmuY._3WJCt_OkjPA6npxOtguSt5, .q3O-Z2poN58-.HlxcAb-IEBU-');
     return Boolean(library && library.style.display !== 'none' && library.getClientRects().length);
 }
 
@@ -166,10 +170,10 @@ function isLibraryWindow(win, doc, master = win) {
 
         // The desktop shell has a fixed index.html URL, even when it displays another section.
         const main = (win.SteamUIStore || master.SteamUIStore)?.WindowStore?.MainWindowInstance;
-        const mainDocument = main?.m_popup?.document;
+        const mainDocument = mainWindowDocument(win, master);
         const library = doc.querySelector('.LeftListSizableContainer, ._3x1HklzyDs4TEjACrRO2tB, #libraryroot, [class*="libraryhome_"], [class*="appdetails_"]');
         const isDesktopWindow = mainDocument ? mainDocument === doc
-            : Boolean(library || doc.querySelector('.ContentFrame, .RGNMWtyj73_-WdhflrmuY'));
+            : Boolean(library || doc.querySelector('.ContentFrame, .RGNMWtyj73_-WdhflrmuY, .q3O-Z2poN58-, .AG1LMhd36Ls-'));
         if (!isDesktopWindow)
             return false;
         if (desktopLibraryVisible(doc))
@@ -546,16 +550,18 @@ class SeasonalEffects {
         const webPage = WEB_HOSTS.has(this.win.location?.hostname);
         const inLibrary = available && !webPage && isLibraryWindow(this.win, this.doc, this.master);
         const menuPopup = !webPage && (this.win.name?.startsWith('menu_') ||
+            this.win.name?.startsWith('contextmenu_') ||
             this.doc.documentElement?.classList.contains('_14wqdluDeDnnEcg3OSLEmd') ||
+            this.doc.documentElement?.classList.contains('_75X6HzwBhoc-') ||
             this.doc.body?.classList.contains('ContextMenuPopupBody'));
         const width = this.win.innerWidth, height = this.win.innerHeight;
         let bounds = null;
         if (contentOnly && inLibrary)
             bounds = libraryContentBounds(this.win, this.doc, width, height);
         else if (available && menuPopup && scope === 'everywhere') {
-            const menu = this.doc.querySelector('.PP7LM0Ow1K5qkR8WElLpt.visible, .contextMenu.visible, [role="menu"]');
-            if (menu) {
-                const contents = menu.querySelector('._2EstNjFIIZm_WUSKm5Wt7n, .contextMenuContents, .MenuPopup');
+            const menu = this.doc.querySelector('.PP7LM0Ow1K5qkR8WElLpt.visible, .tWKaLgB0owM-.visible, .apbdBQdS9vE-.visible, .YdiQsZuXg2E-, .apbdBQdS9vE-, .tWKaLgB0owM-, .contextMenu.visible, [role="menu"]');
+            if (menu && this.win.getComputedStyle(menu).visibility !== 'hidden') {
+                const contents = menu.querySelector('._2EstNjFIIZm_WUSKm5Wt7n, .OFr-eEHnljA-, .contextMenuContents, .MenuPopup');
                 const surface = surfaceBounds(this.win, [contents, menu], width, height);
                 // Clip to the painted menu surface, including when its corners are square.
                 if (surface)
@@ -1300,7 +1306,7 @@ class DesktopSnowLayer {
     this.style=engine.doc.createElement('style');
     this.browserStyles=`
       :is(html, body, body *):has(${DESKTOP_WEB_SURFACE}) { background: transparent !important; }
-      ${DESKTOP_BROWSER_SELECTOR}:has(._29p1jfvZ-VdlXK24_7UGsK.Browser) {
+      :is(${DESKTOP_BROWSER_SELECTOR}):has(${DESKTOP_WEB_SURFACE}) {
         background: transparent !important;
       }
       ${DESKTOP_WEB_SURFACE} {
@@ -1328,11 +1334,16 @@ class DesktopSnowLayer {
       });
     }
     win.clearTimeout(this.orderTimer);
+    win.clearTimeout(this.lateOrderTimer);
     // Steam also updates the native view after the viewport has finished resizing.
     this.orderTimer=win.setTimeout(()=>{
       this.orderTimer=null;
       this.restoreOrder();
     },100);
+    this.lateOrderTimer=win.setTimeout(()=>{
+      this.lateOrderTimer=null;
+      this.restoreOrder();
+    },450);
   };
   restoreOrder(){
     if(!this.enabled || this.fullscreen || this.engine.doc.hidden)
@@ -1387,8 +1398,10 @@ class DesktopSnowLayer {
     const {win}=this.engine;
     if(this.orderFrame!==null) win.cancelAnimationFrame(this.orderFrame);
     if(this.orderTimer!==null) win.clearTimeout(this.orderTimer);
+    if(this.lateOrderTimer!==null) win.clearTimeout(this.lateOrderTimer);
     this.orderFrame=null;
     this.orderTimer=null;
+    this.lateOrderTimer=null;
   }
   onNavigation=()=>{
     this.fullscreen=false;
@@ -1419,8 +1432,11 @@ class DesktopSnowLayer {
       }
       return;
     }
-    if(value==='request')
+    if(value==='request'){
+      if(this.enabled && !this.fullscreen)
+        this.scheduleOrder();
       this.sendState();
+    }
   };
   sendState(){
     try { this.browser.PostMessage(WEB_SNOW_MESSAGE,this.enabled?'desktop':'page'); }
